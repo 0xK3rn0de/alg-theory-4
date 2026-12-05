@@ -43,7 +43,7 @@ def _validated_interval(a: int | float, b: int | float) -> tuple[float, float]:
     end = _to_finite_float(b, "b")
 
     if start > end:
-        raise ValueError("Начало диапазона a не должно быть больше b.")
+        raise ValueError("Начало диапазона a не должно быть больше b")
 
     return start, end
 

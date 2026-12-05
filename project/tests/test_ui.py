@@ -29,8 +29,18 @@ def main_window(qapp):
     qapp.processEvents()
 
 
-def test_window_has_three_tabs(main_window) -> None:
-    assert main_window.tabs.count() == 3
+def test_window_has_four_tabs(main_window) -> None:
+    assert main_window.tabs.count() == 4
+
+
+def test_benchmark_tab_exists(main_window) -> None:
+    titles = [main_window.tabs.tabText(i) for i in range(main_window.tabs.count())]
+    assert titles == [
+        "Комбинации цифр",
+        "Значения функции",
+        "Сортировка словаря",
+        "Бенчмарк",
+    ]
 
 
 def test_combinations_tab_displays_first_50_values(main_window) -> None:
