@@ -9,7 +9,7 @@ T = TypeVar("T")
 
 
 def generate_three_digit_numbers(digits: str = DIGITS) -> Iterator[int]:
-    """Генерирует целые числа для всех комбинаций из трёх цифр."""
+    """Генерирует целые числа для всех комбинаций из трёх цифр"""
     if not isinstance(digits, str):
         raise TypeError("Набор цифр должен быть строкой.")
 
