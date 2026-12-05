@@ -37,7 +37,7 @@ def _chunked(
     values: Iterator[float],
     chunk_size: int,
 ) -> Iterator[tuple[float, ...]]:
-    """Разбивает поток значений на небольшие пакеты."""
+    """Разбивает поток значений на небольшие пакеты"""
     chunk: list[float] = []
 
     for value in values:
