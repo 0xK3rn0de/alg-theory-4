@@ -1,5 +1,6 @@
 import json
 
+from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
     QFormLayout,
     QLabel,
@@ -13,8 +14,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from benchmark import BenchmarkResult, run_benchmark
 from logic import generate_function_values, generate_three_digit_numbers, get_sort
-
+from parallel import default_worker_count
 
 SAMPLE_DICTIONARY = {
     "cat": "кот",
@@ -24,6 +26,31 @@ SAMPLE_DICTIONARY = {
     "book": "книга",
 }
 
+class _BenchmarkWorker(QThread):
+    """Выполняет бенчмарк в фоне, чтобы не блокировать интерфейс."""
+
+    succeeded = Signal(object)   # BenchmarkResult
+    failed = Signal(str)
+
+    def __init__(self, points, iterations, workers, chunksize, parent=None):
+        super().__init__(parent)
+        self._points = points
+        self._iterations = iterations
+        self._workers = workers
+        self._chunksize = chunksize
+
+    def run(self) -> None:
+        try:
+            result = run_benchmark(
+                points=self._points,
+                iterations=self._iterations,
+                workers=self._workers,
+                chunksize=self._chunksize,
+            )
+        except Exception as error:  # noqa: BLE001
+            self.failed.emit(str(error))
+        else:
+            self.succeeded.emit(result)
 
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
@@ -36,6 +63,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self._create_task1_tab(), "Комбинации цифр")
         self.tabs.addTab(self._create_task2_tab(), "Значения функции")
         self.tabs.addTab(self._create_task3_tab(), "Сортировка словаря")
+        self.tabs.addTab(self._create_benchmark_tab(), "Бенчмарк")
 
         self.setCentralWidget(self.tabs)
 
@@ -100,6 +128,115 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.sort_output)
 
         return page
+
+    def _create_benchmark_tab(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+
+        description = QLabel(
+            "Сравнение последовательной и параллельной генерации значений функции.\n\n"
+            "Последовательно: значения f(x) для всех x на отрезке "
+            "[0; 0.01·(points−1)] вычисляются в одном потоке через "
+            "generate_function_values (обычный цикл).\n"
+            "Параллельно: те же значения считаются через ProcessPoolExecutor "
+            "в parallel_generate_function_values с заданным числом процессов "
+            "и размером пакета.\n\n"
+            "Функция cpu_bound_function искусственно тяжёлая (iterations "
+            "итераций на каждое значение). Выводятся времена обоих вариантов, "
+            "ускорение (во сколько раз параллельная версия быстрее) и "
+            "контрольная сумма — она проверяется на совпадение между "
+            "последовательной и параллельной версиями."
+        )
+        description.setWordWrap(True)
+        layout.addWidget(description)
+
+        form = QFormLayout()
+        self.bench_points_input = QLineEdit("5000")
+        self.bench_iterations_input = QLineEdit("1000")
+        self.bench_workers_input = QLineEdit(str(default_worker_count()))
+        self.bench_chunksize_input = QLineEdit("32")
+        form.addRow("Количество значений (points):", self.bench_points_input)
+        form.addRow("Итераций на значение (iterations):", self.bench_iterations_input)
+        form.addRow("Процессов (workers):", self.bench_workers_input)
+        layout.addLayout(form)
+
+        self.benchmark_button = QPushButton("Запустить бенчмарк")
+        self.benchmark_button.clicked.connect(self.run_benchmark_ui)
+        layout.addWidget(self.benchmark_button)
+
+        self.benchmark_output = QPlainTextEdit()
+        self.benchmark_output.setReadOnly(True)
+        layout.addWidget(self.benchmark_output)
+
+        return page
+
+    @staticmethod
+    def _parse_int(text: str, name: str) -> int:
+        try:
+            return int(text.strip())
+        except ValueError as error:
+            raise ValueError(f"Поле «{name}» должно содержать целое число.") from error
+
+    def run_benchmark_ui(self, _checked: bool = False) -> None:
+        try:
+            points = self._parse_int(self.bench_points_input.text(), "points")
+            iterations = self._parse_int(
+                self.bench_iterations_input.text(), "iterations"
+            )
+            chunksize = self._parse_int(
+                self.bench_chunksize_input.text(), "chunksize"
+            )
+            workers_text = self.bench_workers_input.text().strip()
+            workers = self._parse_int(workers_text, "workers") if workers_text else None
+        except ValueError as error:
+            self._show_error(error)
+            return
+
+        self.benchmark_output.clear()
+        self.benchmark_output.appendPlainText("Выполняется...")
+        self.benchmark_button.setEnabled(False)
+
+        self._benchmark_worker = _BenchmarkWorker(
+            points, iterations, workers, chunksize, self
+        )
+        self._benchmark_worker.succeeded.connect(self._on_benchmark_succeeded)
+        self._benchmark_worker.failed.connect(self._on_benchmark_failed)
+        self._benchmark_worker.finished.connect(self._on_benchmark_finished)
+        self._benchmark_worker.start()
+
+    def _on_benchmark_succeeded(self, result: BenchmarkResult) -> None:
+        self.benchmark_output.clear()
+        self.benchmark_output.appendPlainText(f"Количество значений: {result.points}")
+        self.benchmark_output.appendPlainText(
+            f"Итераций на значение: {result.iterations}"
+        )
+        self.benchmark_output.appendPlainText(f"Процессов: {result.workers}")
+        # self.benchmark_output.appendPlainText(f"Размер пакета: {result.chunksize}")
+        self.benchmark_output.appendPlainText(
+            f"Последовательно: {result.sequential_time:.3f} с"
+        )
+        self.benchmark_output.appendPlainText(
+            f"Параллельно:     {result.parallel_time:.3f} с"
+        )
+        self.benchmark_output.appendPlainText(
+            f"Ускорение:       {result.speedup:.2f}x"
+        )
+        self.benchmark_output.appendPlainText(
+            f"Контрольная сумма: {result.checksum:.12g} (результаты совпадают)"
+        )
+        if result.speedup <= 1:
+            self.benchmark_output.appendPlainText(
+                "В этом запуске ускорения нет. Попробуйте увеличить points "
+                "или iterations."
+            )
+
+    def _on_benchmark_failed(self, message: str) -> None:
+        self.benchmark_output.clear()
+        self.benchmark_output.appendPlainText(f"Ошибка: {message}")
+
+    def _on_benchmark_finished(self) -> None:
+        self.benchmark_button.setEnabled(True)
+        self._benchmark_worker = None
 
     @staticmethod
     def _parse_float(text: str, name: str) -> float:
